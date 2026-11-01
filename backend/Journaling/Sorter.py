@@ -30,7 +30,7 @@ class Sorter():
 
         if (config.TEST_MODE): print(f"\nSorting nodes by metric: {self.metric}")
         if not nodes:
-            if (config.TEST_MODE): print("No nodes to sort.")
+            print("No nodes to sort.")
             return nodes
 
         if self.metric == SortMetric.Filename:
@@ -44,5 +44,5 @@ class Sorter():
             # x.getFavorite() if isinstance(x, File), else False -> if x is a File, use file.getFavorite(), otherwise use False for sorting
             nodes.sort(key=lambda x: (not isinstance(x, Folder), not x.getFavorite() if isinstance(x, File) else False))
 
-        if (config.TEST_MODE): print(f"Nodes sorted by metric: {self.metric}")
+        print(f"Nodes sorted by metric: {self.metric}")
         return nodes

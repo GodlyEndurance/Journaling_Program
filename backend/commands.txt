@@ -1,0 +1,13 @@
+
+# python3 main.py -h for the commands
+# python3 main.py (command) -h for the dependencies for said command
+# run: python3 main.py --user-id (USERID) batch commands.txt
+# Note that [NULL] in the keyVersion and cyphertext column typically suggests a decrypted file
+
+
+# decrypt --entry-type D --entry-num 1 --passphrase SomethingCool --unlock
+# add-item --entry-type D --entry-num 1 --content "Can you see me?"
+
+# delete-item --entry-type D --entry-num 1 --position 0
+
+# duplicate-file --entry-type D --entry-num 1 

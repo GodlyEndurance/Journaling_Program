@@ -1,0 +1,50 @@
+services:
+  postgres:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: journaling-postgres
+    restart: unless-stopped
+    environment:
+      # Superuser used only to run the init scripts (which then CREATE the
+      # 3 separate databases). Individual adapters should connect using a
+      # connectionString pointed at user_db / keyrecord_db / journal_db
+      # specifically, not at this POSTGRES_DB.
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_DB: postgres
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Named volume so data survives `docker compose restart`/`down` (but
+      # NOT `down -v`). Init scripts only run against a brand-new, empty
+      # volume -- delete the volume to re-run schema changes from scratch.
+      - journaling_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: journaling-pgadmin
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-changeme}
+    ports:
+      # Host port 80 (from pgAdmin's docs) often collides with other local
+      # services -- 5050 is pgAdmin's own documented convention instead.
+      - "${PGADMIN_PORT:-5050}:80"
+    volumes:
+      # Persists pgAdmin's own saved server connections/settings (not your
+      # actual data -- that's in the postgres service's volume above).
+      - journaling_pgadmin_data:/var/lib/pgadmin
+
+volumes:
+  journaling_postgres_data:
+  journaling_pgadmin_data:

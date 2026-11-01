@@ -4,6 +4,7 @@ StorageNode.py
 
 '''
 from __future__ import annotations  # for Folder instance within StorageNode
+import re
 import config
 from Item import Item
 from enum import Enum
@@ -21,7 +22,7 @@ class StorageNode:
         self.parent: Folder = None
     
     def getName(self):
-        if (config.TEST_MODE): print(f"\nGetting name: {self.name}")
+        print(f"\nGetting name: {self.name}")
         return self.name
 
     def setName(self, name):
@@ -39,8 +40,28 @@ class StorageNode:
         if (config.TEST_MODE): print(f"Parent set to: {self.parent}")
 
     def getParent(self):
-        if (config.TEST_MODE): print(f"\nGetting parent: {self.parent}")
+        print(f"\nGetting parent: {self.parent}")
         return self.parent
+
+    # Without this, printing a node (e.g. in the many config.TEST_MODE debug
+    # prints throughout StorageManager.py) falls back to Python's default
+    # <StorageNode.File object at 0x...> -- showing the class name, but
+    # nothing about where the node actually lives in the tree. This instead
+    # walks up .parent to build the full path from the root, e.g.
+    # File('Root/Continuity/Pages/2026-10-31').
+    def _path(self) -> str:
+        path = self.name
+        node = self.parent
+        while node is not None:
+            path = f"{node.name}/{path}"
+            node = node.parent
+        return path
+
+    # To identify a generic StorageNode (i.e. a Folder), its name (here, the
+    # full path of names) is enough. File overrides this below, since a file
+    # is identified by its name, entryType, AND entryNum together.
+    def __repr__(self):
+        return f"{type(self).__name__}('{self._path()}')"
 
 
 class File(StorageNode):
@@ -52,25 +73,75 @@ class File(StorageNode):
         self.isFavorite: bool = False
         self.ItemList: list[Item] = []
         self.date_modified: str = ""  # Added date_modified attribute for sorting by date modified
+        # DB round-tripping fields -- every File (encrypted or not) is now
+        # persisted as soon as it's created (see e2e.create_page), so these
+        # live on the base class rather than only on Security/EncryptedFile.py's
+        # EncryptedFile subclass. None/empty until actually persisted.
+        self.entryID = None            # DB primary key (a natural "<folder path>/<name>" key, not a surrogate one)
+        self.userID = ""                # Owning user; required for JournalEntryDatabaseAdapter.get/delete lookups
+        self.parentFolderID = None     # FK to storage_folders(folder_id); which folder this entry is filed under
+        self.creationTime = None       # DB row's created_at, once persisted
+
+    def getEntryID(self):
+        print(f"\nGetting entry ID: {self.entryID}")
+        return self.entryID
+
+    def setEntryID(self, entryID):
+        if (config.TEST_MODE): print(f"\nSetting entry ID: {entryID}")
+        self.entryID = entryID
+        if (config.TEST_MODE): print(f"Entry ID set to: {self.entryID}")
+
+    def getUserID(self) -> str:
+        print(f"\nGetting user ID: {self.userID}")
+        return self.userID
+
+    def setUserID(self, userID: str):
+        if (config.TEST_MODE): print(f"\nSetting user ID: {userID}")
+        self.userID = userID
+        if (config.TEST_MODE): print(f"User ID set to: {self.userID}")
+
+    def getParentFolderID(self):
+        print(f"\nGetting parent folder ID: {self.parentFolderID}")
+        return self.parentFolderID
+
+    def setParentFolderID(self, parentFolderID):
+        if (config.TEST_MODE): print(f"\nSetting parent folder ID: {parentFolderID}")
+        self.parentFolderID = parentFolderID
+        if (config.TEST_MODE): print(f"Parent folder ID set to: {self.parentFolderID}")
+
+    def getCreationTime(self):
+        print(f"\nGetting creation time: {self.creationTime}")
+        return self.creationTime
+
+    def setCreationTime(self, creationTime):
+        if (config.TEST_MODE): print(f"\nSetting creation time: {creationTime}")
+        self.creationTime = creationTime
+        if (config.TEST_MODE): print(f"Creation time set to: {self.creationTime}")
+
+    # A file is identified by its name, entryType, and entryNum together
+    # (unlike a generic StorageNode/Folder, which is identified by name alone).
+    def __repr__(self):
+        entryTypeName = self.entryType.name if self.entryType is not None else None
+        return f"{type(self).__name__}('{self._path()}', entryType={entryTypeName}, entryNum={self.entryNum})"
 
     def getEntryType(self)->EntryType: 
-        if (config.TEST_MODE): print(f"\nGetting entry type: {self.entryType}")
+        print(f"\nGetting entry type: {self.entryType}")
         return self.entryType
 
     def getEntryNum(self)->int: 
-        if (config.TEST_MODE): print(f"\nGetting entry num: {self.entryNum}")
+        print(f"\nGetting entry num: {self.entryNum}")
         return self.entryNum
 
     def getData(self)->str: 
-        if (config.TEST_MODE): print(f"\nGetting data: {self.data}")
+        print(f"\nGetting data: {self.data}")
         return self.data
 
     def getDateModified(self)->str:
-        if (config.TEST_MODE): print(f"\nGetting date modified: {self.date_modified}")
+        print(f"\nGetting date modified: {self.date_modified}")
         return self.date_modified
 
     def getFavorite(self)->bool: 
-        if (config.TEST_MODE): print(f"\nGetting favorite status: {self.isFavorite}")
+        print(f"\nGetting favorite status: {self.isFavorite}")
         return self.isFavorite
 
     def setName(self, fileName: str):  # str to be a date
@@ -114,15 +185,80 @@ class File(StorageNode):
         return duplicate
 
     def displayContents(self):
-        if (config.TEST_MODE): print(f"\nDisplaying contents of file: {self.getName()}")
+        print(f"\nDisplaying contents of file: {self.getName()}")
         return self.entryType, self.entryNum, self.data, self.isFavorite, self.ItemList, self.date_modified
+
+    # Marks each item's own content with its id, one item per line --
+    # "(id): content". A file's data is the concatenation of all its items'
+    # contents this way, so the file can be encrypted/stored as a single
+    # blob while individual item content/position stay recoverable on
+    # decrypt (see populateItemContentFromData). Assumes item content has
+    # no embedded newlines -- multi-line item content is not supported by
+    # this line-based format.
+    _ITEM_LINE_PATTERN = re.compile(r"^\((-?\d+)\): (.*)$")
+
+    # Recomputes self.position for every item (matching its actual index in
+    # ItemList) and self.data as the join of every item's marked content.
+    # Call this any time ItemList changes (add/edit/delete item) -- once a
+    # file has items, its data is DERIVED from them, not independently set.
+    def syncDataFromItems(self):
+        for idx, item in enumerate(self.ItemList):
+            item.set_position(idx)
+        self.data = "\n".join(f"({item.get_id()}): {item.get_content()}" for item in self.ItemList)
+
+    # The inverse of syncDataFromItems: fills in each existing ItemList
+    # entry's .content by parsing self.data's "(id): content" markers,
+    # matched by id. Used after decryption, where self.data holds the
+    # decrypted marked text and self.ItemList already holds the matching
+    # metadata (id/position/timestamp -- persisted separately, unencrypted;
+    # see EncryptedFile.ItemList/Database.py) but not yet any content.
+    def populateItemContentFromData(self):
+        contentByID = {}
+        for line in self.data.split("\n"):
+            match = File._ITEM_LINE_PATTERN.match(line)
+            if match:
+                contentByID[int(match.group(1))] = match.group(2)
+        for item in self.ItemList:
+            if item.get_id() in contentByID:
+                item.set_content(contentByID[item.get_id()])
+
+    # StorageManager.Delete already removes this file from its parent's
+    # children and clears its own .parent before calling this -- mirrors
+    # Folder.delete()'s "clear what this node itself still owns" cleanup.
+    def delete(self):
+        if (config.TEST_MODE): print(f"\nDeleting file {self.name}")
+        self.ItemList.clear()
+        if (config.TEST_MODE): print(f"File {self.name} deleted")
 
 class Folder(StorageNode):
     def __init__(self, isLocked: bool = False):
         super().__init__()
         self.children: list[StorageNode] = []
         self.isLocked = isLocked
-        
+        # DB round-tripping fields only (mirrors EncryptedFile.entryID/userID
+        # in Security/EncryptedFile.py) -- unused/None for in-memory-only
+        # folders, set by StorageFolderDatabaseAdapter once persisted.
+        self.folderID = None
+        self.parentFolderID = None
+
+    def getFolderID(self):
+        print(f"\nGetting folder ID: {self.folderID}")
+        return self.folderID
+
+    def setFolderID(self, folderID):
+        if (config.TEST_MODE): print(f"\nSetting folder ID: {folderID}")
+        self.folderID = folderID
+        if (config.TEST_MODE): print(f"Folder ID set to: {self.folderID}")
+
+    def getParentFolderID(self):
+        print(f"\nGetting parent folder ID: {self.parentFolderID}")
+        return self.parentFolderID
+
+    def setParentFolderID(self, parentFolderID):
+        if (config.TEST_MODE): print(f"\nSetting parent folder ID: {parentFolderID}")
+        self.parentFolderID = parentFolderID
+        if (config.TEST_MODE): print(f"Parent folder ID set to: {self.parentFolderID}")
+
     def Add(self, node: StorageNode): 
         if (config.TEST_MODE): print(f"\nAdding node {node.getName()} to folder {self.name}")
         self.children.append(node)
@@ -153,7 +289,7 @@ class Folder(StorageNode):
         if (config.TEST_MODE): print(f"Folder {self.name} deleted")
 
     def getChildren(self):
-        if (config.TEST_MODE): print(f"\nGetting children of folder {self.name}")
+        print(f"\nGetting children of folder {self.name}")
         return self.children
         
 

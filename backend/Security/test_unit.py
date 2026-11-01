@@ -17,6 +17,7 @@ from Cypher import Cypher
 from KeyManager import KeyManager, CorruptedEntryError, SecurityVerificationError
 from Database import DatabaseAdapter
 from EncryptionManager import EncryptionManager
+from HelpDesk import HelpDesk
 from User import User
 from StorageNode import File, StorageNode, EntryType
 
@@ -26,10 +27,10 @@ from StorageNode import File, StorageNode, EntryType
 
 # ---- Helpers ----
 
-def make_user(phrase="correct horse battery staple", user_id="user-1"):
+def make_user(privateKey="correct horse battery staple", user_id="user-1"):
     user = User("alice", "alice@example.com")
     user.setUserID(user_id)
-    user.setPrivateKeyPhrase(phrase)
+    user.setPrivateKey(privateKey)
     return user
 
 def make_file(name="2026-10-30", data="Today's entry.", favorite=False):
@@ -76,6 +77,14 @@ class FakeKeyRecordDBAdapter:
 
     def get(self, userID, keyVersion):
         return self.records.get(keyVersion)
+
+    # Mirrors the real adapter's WHERE status = 'Current' query -- at most
+    # one record should ever be ACTIVE for a given user.
+    def getCurrent(self, userID):
+        for record in self.records.values():
+            if record.getStatus() == KeyStatus.ACTIVE:
+                return record
+        return None
 
     def update(self, keyRecord):
         self.records[keyRecord.getKeyVersion()] = copy.deepcopy(keyRecord)
@@ -190,30 +199,22 @@ def test_generateKeyRecord_increments_version_and_retires_previous():
     assert second.getStatus() == KeyStatus.ACTIVE
     assert keyManager.getKeyRecord() is second
 
-def test_getKeyByVersion_returns_current_key_only():
-    keyManager = KeyManager()
-    user = make_user()
-    record = keyManager.generateKeyRecord(user)
-
-    assert keyManager.getKeyByVersion(record.getKeyVersion()) is record
-    assert keyManager.getKeyByVersion(record.getKeyVersion() + 1) is None
-
 def test_changePassphrase_updates_user():
     keyManager = KeyManager()
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
 
     keyManager.changePassphrase(user, "old passphrase", "new passphrase")
 
-    assert user.getPrivateKeyPhrase() == "new passphrase"
+    assert user.getPrivateKey() == "new passphrase"
 
 def test_changePassphrase_with_no_existing_key_just_sets_passphrase():
     keyManager = KeyManager()
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
 
     result = keyManager.changePassphrase(user, "old passphrase", "new passphrase")
 
     assert result is None  # nothing to re-wrap yet
-    assert user.getPrivateKeyPhrase() == "new passphrase"
+    assert user.getPrivateKey() == "new passphrase"
 
 def test_changePassphrase_rewraps_key_without_rekeying_or_touching_entries():
     # Changing the passphrase should re-wrap the SAME dataKey (new salt +
@@ -221,7 +222,7 @@ def test_changePassphrase_rewraps_key_without_rekeying_or_touching_entries():
     # dataKey -- so the key version never changes and no journal entries
     # need to be re-encrypted.
     keyManager = KeyManager()
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
     original = keyManager.generateKeyRecord(user)
     originalSalt = original.getSalt()
     originalEncryptedKey = original.getEncryptedKey()
@@ -235,38 +236,38 @@ def test_changePassphrase_rewraps_key_without_rekeying_or_touching_entries():
 
 def test_changePassphrase_wrong_old_passphrase_raises_CorruptedEntryError():
     keyManager = KeyManager()
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
     keyManager.generateKeyRecord(user)
 
     with pytest.raises(CorruptedEntryError):
         keyManager.changePassphrase(user, "wrong passphrase", "new passphrase")
 
     # Nothing should have changed: user's passphrase stays the old one.
-    assert user.getPrivateKeyPhrase() == "old passphrase"
+    assert user.getPrivateKey() == "old passphrase"
 
 def test_changePassphrase_then_decryptFile_with_new_passphrase_still_works():
     keyManager = KeyManager()
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
     keyManager.generateKeyRecord(user)
     file = make_file(data="entry encrypted before passphrase change")
 
-    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user)
+    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
 
     keyManager.changePassphrase(user, "old passphrase", "new passphrase")
 
-    decrypted = keyManager.decryptFile(encrypted, user.getPrivateKeyPhrase(), keyManager.getKeyRecord())
+    decrypted = keyManager.decryptFile(encrypted, user.getPrivateKey(), keyManager.getKeyRecord())
     assert decrypted.getData() == "entry encrypted before passphrase change"
 
 def test_changePassphrase_with_no_security_questions_configured_skips_the_gate():
     # Opt-in: if the user never set up security questions, changePassphrase
     # behaves exactly as before -- passing None/empty answers is fine.
     keyManager = KeyManager()
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
     keyManager.generateKeyRecord(user)
 
     keyManager.changePassphrase(user, "old passphrase", "new passphrase")
 
-    assert user.getPrivateKeyPhrase() == "new passphrase"
+    assert user.getPrivateKey() == "new passphrase"
 
 def test_verifySecurityAnswers_matches_correct_answers_case_and_whitespace_insensitive():
     keyManager = KeyManager()
@@ -278,7 +279,7 @@ def test_verifySecurityAnswers_matches_correct_answers_case_and_whitespace_insen
 
 def test_changePassphrase_with_security_questions_requires_correct_answers():
     keyManager = KeyManager()
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
     keyManager.generateKeyRecord(user)
     salt = keyManager.Cypher.generateSalt()
     user.setSecurityAnswerHash("What is your pet's name?", salt, keyManager.hashSecurityAnswer("Fluffy", salt))
@@ -286,7 +287,7 @@ def test_changePassphrase_with_security_questions_requires_correct_answers():
     keyManager.changePassphrase(user, "old passphrase", "new passphrase",
                                  {"What is your pet's name?": "Fluffy"})
 
-    assert user.getPrivateKeyPhrase() == "new passphrase"
+    assert user.getPrivateKey() == "new passphrase"
 
 def test_encryptFile_produces_EncryptedFile_with_plaintext_metadata_and_ciphertext():
     keyManager = KeyManager()
@@ -294,7 +295,7 @@ def test_encryptFile_produces_EncryptedFile_with_plaintext_metadata_and_cipherte
     keyManager.generateKeyRecord(user)
     file = make_file(data="my private journal entry", favorite=True)
 
-    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user)
+    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
 
     assert isinstance(encrypted, EncryptedFile)
     assert encrypted.getName() == file.getName()
@@ -310,8 +311,8 @@ def test_encryptFile_then_decryptFile_roundtrip_restores_original_data():
     keyManager.generateKeyRecord(user)
     file = make_file(data="round trip content")
 
-    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user)
-    decrypted = keyManager.decryptFile(encrypted, user.getPrivateKeyPhrase(), keyManager.getKeyRecord())
+    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
+    decrypted = keyManager.decryptFile(encrypted, user.getPrivateKey(), keyManager.getKeyRecord())
 
     assert decrypted.getData() == file.getData()
     assert decrypted.getName() == file.getName()
@@ -323,7 +324,7 @@ def test_rotateKey_reencrypts_all_entries_under_new_key():
     user = make_user()
     keyManager.generateKeyRecord(user)
     file = make_file(data="entry encrypted under key v1")
-    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user)
+    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
     assert encrypted.getKeyVersion() == 1
 
     adapter = FakeJournalDBAdapter()
@@ -339,7 +340,7 @@ def test_rotateKey_reencrypts_all_entries_under_new_key():
     assert oldRecord.getKeyVersion() == 1
     assert oldRecord.getStatus() == KeyStatus.RETIRED
 
-    decrypted = keyManager.decryptFile(encrypted, user.getPrivateKeyPhrase(), keyManager.getKeyRecord())
+    decrypted = keyManager.decryptFile(encrypted, user.getPrivateKey(), keyManager.getKeyRecord())
     assert decrypted.getData() == "entry encrypted under key v1"
 
 def test_IdenticalFile_afterCypher():
@@ -349,21 +350,21 @@ def test_IdenticalFile_afterCypher():
     keyManager.generateKeyRecord(user)
     file = make_file(data="identical content")
 
-    encrypted1 = keyManager.encryptFile(file, keyManager.getKeyRecord(), user)
-    encrypted2 = keyManager.encryptFile(file, keyManager.getKeyRecord(), user)
+    encrypted1 = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
+    encrypted2 = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
 
-    decrypted1 = keyManager.decryptFile(encrypted1, user.getPrivateKeyPhrase(), keyManager.getKeyRecord())
-    decrypted2 = keyManager.decryptFile(encrypted2, user.getPrivateKeyPhrase(), keyManager.getKeyRecord())
+    decrypted1 = keyManager.decryptFile(encrypted1, user.getPrivateKey(), keyManager.getKeyRecord())
+    decrypted2 = keyManager.decryptFile(encrypted2, user.getPrivateKey(), keyManager.getKeyRecord())
 
     assert decrypted1.getData() == decrypted2.getData() == "identical content"
     assert file.getData() == decrypted1.getData() == decrypted2.getData()
 
 def test_generateRecoveryCode_can_unwrap_and_decrypt_without_the_passphrase():
     keyManager = KeyManager()
-    user = make_user(phrase="original passphrase")
+    user = make_user(privateKey="original passphrase")
     keyManager.generateKeyRecord(user)
     file = make_file(data="entry readable via recovery code")
-    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user)
+    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
 
     keyRecord, recoveryCode = keyManager.generateMasterKey(user)
 
@@ -371,24 +372,24 @@ def test_generateRecoveryCode_can_unwrap_and_decrypt_without_the_passphrase():
     assert len(recoveryCode) > 0
     # The recovery code alone (no passphrase at all) can unwrap the dataKey.
     dataKeyViaRecovery = keyManager.unwrapDataKeyWithRecoveryCode(keyRecord, recoveryCode)
-    dataKeyViaPassphrase = keyManager.unwrapDataKey(keyRecord, user.getPrivateKeyPhrase())
+    dataKeyViaPassphrase = keyManager.unwrapDataKey(keyRecord, user.getPrivateKey())
     assert dataKeyViaRecovery == dataKeyViaPassphrase
 
 def test_recoverWithCode_resets_passphrase_and_journal_entries_still_decrypt():
     keyManager = KeyManager()
-    user = make_user(phrase="forgotten passphrase")
+    user = make_user(privateKey="forgotten passphrase")
     keyManager.generateKeyRecord(user)
     file = make_file(data="entry from before the passphrase was forgotten")
-    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user)
+    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
     _, recoveryCode = keyManager.generateMasterKey(user)
 
     oldKeyVersion = keyManager.getKeyRecord().getKeyVersion()
     keyManager.recoverWithMasterKey(user, recoveryCode, "brand new passphrase")
 
-    assert user.getPrivateKeyPhrase() == "brand new passphrase"
+    assert user.getPrivateKey() == "brand new passphrase"
     assert keyManager.getKeyRecord().getKeyVersion() == oldKeyVersion  # re-wrapped in place, not rotated
 
-    decrypted = keyManager.decryptFile(encrypted, user.getPrivateKeyPhrase(), keyManager.getKeyRecord())
+    decrypted = keyManager.decryptFile(encrypted, user.getPrivateKey(), keyManager.getKeyRecord())
     assert decrypted.getData() == "entry from before the passphrase was forgotten"
 
 ## Edge Cases
@@ -403,7 +404,7 @@ def test_decryptFile_wrong_passphrase_raises_CorruptedEntryError():
     keyManager.generateKeyRecord(user)
     file = make_file(data="sensitive")
 
-    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user)
+    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
 
     with pytest.raises(CorruptedEntryError):
         keyManager.decryptFile(encrypted, "wrong passphrase", keyManager.getKeyRecord())
@@ -414,13 +415,13 @@ def test_decryptFile_tampered_ciphertext_raises_CorruptedEntryError():
     keyManager.generateKeyRecord(user)
     file = make_file(data="sensitive")
 
-    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user)
+    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
     tampered = bytearray(encrypted.getCyphertext())
     tampered[-1] ^= 0xFF  # flip a bit to invalidate the AES-GCM auth tag
     encrypted.setCyphertext(bytes(tampered))
 
     with pytest.raises(CorruptedEntryError):
-        keyManager.decryptFile(encrypted, user.getPrivateKeyPhrase(), keyManager.getKeyRecord())
+        keyManager.decryptFile(encrypted, user.getPrivateKey(), keyManager.getKeyRecord())
 
 def test_rotateKey_with_no_previous_key_just_generates_first_key():
     keyManager = KeyManager()
@@ -459,7 +460,7 @@ def test_recoverWithCode_wrong_code_raises_CorruptedEntryError():
         keyManager.recoverWithMasterKey(user, "definitely the wrong code", "new passphrase")
 
     # Nothing should have changed on a failed recovery attempt.
-    assert user.getPrivateKeyPhrase() != "new passphrase"
+    assert user.getPrivateKey() != "new passphrase"
 
 def test_recoverWithCode_invalidates_the_consumed_code_one_time_use():
     keyManager = KeyManager()
@@ -475,7 +476,7 @@ def test_recoverWithCode_invalidates_the_consumed_code_one_time_use():
 
 def test_changePassphrase_wrong_security_answer_raises_SecurityVerificationError():
     keyManager = KeyManager()
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
     keyManager.generateKeyRecord(user)
     salt = keyManager.Cypher.generateSalt()
     user.setSecurityAnswerHash("What is your pet's name?", salt, keyManager.hashSecurityAnswer("Fluffy", salt))
@@ -485,11 +486,11 @@ def test_changePassphrase_wrong_security_answer_raises_SecurityVerificationError
                                      {"What is your pet's name?": "wrong answer"})
 
     # Nothing should have changed on a failed gate -- not even the passphrase.
-    assert user.getPrivateKeyPhrase() == "old passphrase"
+    assert user.getPrivateKey() == "old passphrase"
 
 def test_changePassphrase_missing_security_answer_raises_SecurityVerificationError():
     keyManager = KeyManager()
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
     keyManager.generateKeyRecord(user)
     salt = keyManager.Cypher.generateSalt()
     user.setSecurityAnswerHash("What is your pet's name?", salt, keyManager.hashSecurityAnswer("Fluffy", salt))
@@ -594,7 +595,7 @@ def test_UpdateJournalFiles():
     encryptedFile = encryptionManager.Encrypt(file, user)
     oldKeyVersion = encryptedFile.getKeyVersion()
 
-    newKeyRecord = encryptionManager.updateJDB(user)
+    newKeyRecord = encryptionManager.generateEncryptKey(user)
 
     assert newKeyRecord.getKeyVersion() == oldKeyVersion + 1
     assert encryptedFile.getKeyVersion() == newKeyRecord.getKeyVersion()  # re-encrypted in place
@@ -616,15 +617,15 @@ def test_changePassphrase():
     journalAdapter = FakeJournalDBAdapter()
     keyRecordAdapter = FakeKeyRecordDBAdapter()
     encryptionManager = EncryptionManager(journalAdapter, keyRecordAdapter)
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
     file = make_file(data="entry encrypted before passphrase change")
     encryptedFile = encryptionManager.Encrypt(file, user)
     oldKeyVersion = encryptedFile.getKeyVersion()
     oldPersistedSalt = keyRecordAdapter.get(user.getUserID(), oldKeyVersion).getSalt()
 
-    encryptionManager.changePassphrase(user, "old passphrase", "new passphrase")
+    encryptionManager.knowResetPrivateKey(user, "old passphrase", "new passphrase")
 
-    assert user.getPrivateKeyPhrase() == "new passphrase"
+    assert user.getPrivateKey() == "new passphrase"
     # Passphrase change re-wraps in place -- same key version, no re-encryption needed.
     assert encryptedFile.getKeyVersion() == oldKeyVersion
 
@@ -641,20 +642,20 @@ def test_setupSecurityQuestions_gates_changePassphrase():
     journalAdapter = FakeJournalDBAdapter()
     keyRecordAdapter = FakeKeyRecordDBAdapter()
     encryptionManager = EncryptionManager(journalAdapter, keyRecordAdapter)
-    user = make_user(phrase="old passphrase")
+    user = make_user(privateKey="old passphrase")
     encryptionManager.generateEncryptKey(user)
     encryptionManager.setupSecurityQuestions(user, {"What is your pet's name?": "Fluffy"})
 
     # Eve knows the real passphrase but not the security answer -- blocked.
     with pytest.raises(SecurityVerificationError):
-        encryptionManager.changePassphrase(user, "old passphrase", "eve's new passphrase",
+        encryptionManager.knowResetPrivateKey(user, "old passphrase", "eve's new passphrase",
                                             {"What is your pet's name?": "wrong answer"})
-    assert user.getPrivateKeyPhrase() == "old passphrase"  # unchanged
+    assert user.getPrivateKey() == "old passphrase"  # unchanged
 
     # Bob knows both -- succeeds.
-    encryptionManager.changePassphrase(user, "old passphrase", "bob's new passphrase",
+    encryptionManager.knowResetPrivateKey(user, "old passphrase", "bob's new passphrase",
                                         {"What is your pet's name?": "Fluffy"})
-    assert user.getPrivateKeyPhrase() == "bob's new passphrase"
+    assert user.getPrivateKey() == "bob's new passphrase"
 
 def test_GenerateEncryptKey():
     journalAdapter = FakeJournalDBAdapter()
@@ -691,14 +692,14 @@ def test_EncryptionManager_recoverWithCode_full_helpdesk_flow():
     journalAdapter = FakeJournalDBAdapter()
     keyRecordAdapter = FakeKeyRecordDBAdapter()
     encryptionManager = EncryptionManager(journalAdapter, keyRecordAdapter)
-    user = make_user(phrase="forgotten passphrase")
+    user = make_user(privateKey="forgotten passphrase")
     file = make_file(data="entry written before the passphrase was forgotten")
     encryptedFile = encryptionManager.Encrypt(file, user)
     recoveryCode = encryptionManager.generateRecoveryCode(user)
 
-    encryptionManager.recoverWithCode(user, recoveryCode, "brand new passphrase")
+    encryptionManager.recoverResetPrivateKey(user, recoveryCode, "brand new passphrase")
 
-    assert user.getPrivateKeyPhrase() == "brand new passphrase"
+    assert user.getPrivateKey() == "brand new passphrase"
     decryptedFile = encryptionManager.Decrypt(encryptedFile, user)
     assert decryptedFile.getData() == "entry written before the passphrase was forgotten"
 
@@ -709,14 +710,14 @@ def test_EncryptionManager_wipeAndReprovision_last_resort_when_both_lost():
     journalAdapter = FakeJournalDBAdapter()
     keyRecordAdapter = FakeKeyRecordDBAdapter()
     encryptionManager = EncryptionManager(journalAdapter, keyRecordAdapter)
-    user = make_user(phrase="hopelessly forgotten passphrase")
+    user = make_user(privateKey="hopelessly forgotten passphrase")
     oldEntry = encryptionManager.Encrypt(make_file(data="old entry, now unrecoverable"), user)
     oldKeyVersion = oldEntry.getKeyVersion()
     oldPersistedSalt = keyRecordAdapter.get(user.getUserID(), oldKeyVersion).getSalt()
 
     newKeyRecord, newRecoveryCode = encryptionManager.wipeAndReprovision(user, "fresh new passphrase")
 
-    assert user.getPrivateKeyPhrase() == "fresh new passphrase"
+    assert user.getPrivateKey() == "fresh new passphrase"
     assert journalAdapter.entries == []  # old (undecryptable) entries wiped
     assert isinstance(newRecoveryCode, str) and len(newRecoveryCode) > 0
 
@@ -760,7 +761,7 @@ def test_EncryptionManager_decrypt_wrong_passphrase_raises_CorruptedEntryError()
 
     encryptedFile = encryptionManager.Encrypt(file, user)
 
-    wrongUser = make_user(phrase="wrong passphrase", user_id=user.getUserID())
+    wrongUser = make_user(privateKey="wrong passphrase", user_id=user.getUserID())
     with pytest.raises(CorruptedEntryError):
         encryptionManager.Decrypt(encryptedFile, wrongUser)
 
@@ -768,25 +769,198 @@ def test_EncryptionManager_recoverWithCode_wrong_code_raises_CorruptedEntryError
     journalAdapter = FakeJournalDBAdapter()
     keyRecordAdapter = FakeKeyRecordDBAdapter()
     encryptionManager = EncryptionManager(journalAdapter, keyRecordAdapter)
-    user = make_user(phrase="forgotten passphrase")
+    user = make_user(privateKey="forgotten passphrase")
     encryptionManager.generateEncryptKey(user)
     encryptionManager.generateRecoveryCode(user)
 
     with pytest.raises(CorruptedEntryError):
-        encryptionManager.recoverWithCode(user, "not the real recovery code", "new passphrase")
+        encryptionManager.recoverResetPrivateKey(user, "not the real recovery code", "new passphrase")
 
 # User tests
 
 def test_User_getters_setters():
     user = User("alice", "alice@example.com")
     user.setUserID("user-1")
-    user.setPrivateKeyPhrase("my passphrase")
+    user.setPrivateKey("my passphrase")
     user.setPassword("hunter2")
 
     assert user.getUsername() == "alice"
     assert user.getEmail() == "alice@example.com"
     assert user.getUserID() == "user-1"
-    assert user.getPrivateKeyPhrase() == "my passphrase"
+    assert user.getPrivateKey() == "my passphrase"
     assert user.getPassword() == "hunter2"
 
 ## Edge Cases
+
+
+# HelpDesk tests
+# HelpDesk is a pure logic layer (no DB adapters at all -- see its module
+# docstring), so it can be tested directly against a bare KeyManager, without
+# any Fake*DBAdapter -- exactly the point of splitting logic from persistence.
+
+def test_HelpDesk_knowResetPrivateKey_rewraps_key_in_place():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user(privateKey="old passphrase")
+    keyManager.generateKeyRecord(user)
+    originalSalt = keyManager.getKeyRecord().getSalt()
+    originalVersion = keyManager.getKeyRecord().getKeyVersion()
+
+    keyRecord = helpDesk.knowResetPrivateKey(user, "old passphrase", "new passphrase")
+
+    assert user.getPrivateKey() == "new passphrase"
+    assert keyRecord.getKeyVersion() == originalVersion  # re-wrapped in place, not rotated
+    assert keyRecord.getSalt() != originalSalt
+
+def test_HelpDesk_knowResetPrivateKey_preserves_dataKey_for_existing_entries():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user(privateKey="old passphrase")
+    keyManager.generateKeyRecord(user)
+    file = make_file(data="entry encrypted before passphrase change")
+    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
+
+    helpDesk.knowResetPrivateKey(user, "old passphrase", "new passphrase")
+
+    decrypted = keyManager.decryptFile(encrypted, user.getPrivateKey(), keyManager.getKeyRecord())
+    assert decrypted.getData() == "entry encrypted before passphrase change"
+
+def test_HelpDesk_setupSecurityQuestions_stores_verifiable_hashed_answers():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user()
+
+    helpDesk.setupSecurityQuestions(user, {"What is your pet's name?": "Fluffy"})
+
+    assert "What is your pet's name?" in user.getSecurityQuestions()
+    # Plaintext answer is never stored -- only a salted hash.
+    record = user.getSecurityQuestions()["What is your pet's name?"]
+    assert record["answerHash"] != b"Fluffy"
+    assert keyManager.verifySecurityAnswers(user, {"What is your pet's name?": "Fluffy"})
+    assert not keyManager.verifySecurityAnswers(user, {"What is your pet's name?": "wrong"})
+
+def test_HelpDesk_generateRecoveryCode_returns_usable_keyRecord_and_code():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user()
+    keyManager.generateKeyRecord(user)
+
+    keyRecord, recoveryCode = helpDesk.generateRecoveryCode(user)
+
+    assert isinstance(recoveryCode, str) and len(recoveryCode) > 0
+    # The recovery code alone (no passphrase at all) can unwrap the same dataKey.
+    dataKeyViaRecovery = keyManager.unwrapDataKeyWithRecoveryCode(keyRecord, recoveryCode)
+    dataKeyViaPassphrase = keyManager.unwrapDataKey(keyRecord, user.getPrivateKey())
+    assert dataKeyViaRecovery == dataKeyViaPassphrase
+
+def test_HelpDesk_recoverResetPrivateKey_preserves_dataKey_for_existing_entries():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user(privateKey="forgotten passphrase")
+    keyManager.generateKeyRecord(user)
+    file = make_file(data="entry from before the passphrase was forgotten")
+    encrypted = keyManager.encryptFile(file, keyManager.getKeyRecord(), user.getPrivateKey())
+    _, recoveryCode = helpDesk.generateRecoveryCode(user)
+
+    helpDesk.recoverResetPrivateKey(user, recoveryCode, "brand new passphrase")
+
+    assert user.getPrivateKey() == "brand new passphrase"
+    decrypted = keyManager.decryptFile(encrypted, user.getPrivateKey(), keyManager.getKeyRecord())
+    assert decrypted.getData() == "entry from before the passphrase was forgotten"
+
+def test_HelpDesk_wipeAndReprovision_produces_genuinely_new_key_material():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user(privateKey="hopelessly forgotten passphrase")
+    keyManager.generateKeyRecord(user)
+    oldDataKey = keyManager.unwrapDataKey(keyManager.getKeyRecord(), user.getPrivateKey())
+
+    keyRecord, recoveryCode = helpDesk.wipeAndReprovision(user, "fresh new passphrase")
+
+    assert user.getPrivateKey() == "fresh new passphrase"
+    newDataKey = keyManager.unwrapDataKey(keyRecord, user.getPrivateKey())
+    assert newDataKey != oldDataKey  # genuinely new key material, not just re-wrapped
+    assert isinstance(recoveryCode, str) and len(recoveryCode) > 0
+    # The fresh recovery code works against the fresh key too.
+    assert keyManager.unwrapDataKeyWithRecoveryCode(keyRecord, recoveryCode) == newDataKey
+
+## Edge Cases
+
+def test_HelpDesk_knowResetPrivateKey_wrong_old_passphrase_raises_CorruptedEntryError():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user(privateKey="old passphrase")
+    keyManager.generateKeyRecord(user)
+
+    with pytest.raises(CorruptedEntryError):
+        helpDesk.knowResetPrivateKey(user, "wrong passphrase", "new passphrase")
+
+    assert user.getPrivateKey() == "old passphrase"  # unchanged on failure
+
+def test_HelpDesk_knowResetPrivateKey_wrong_security_answer_raises_SecurityVerificationError():
+    # Simulates: Eve has Bob's device/session and knows the passphrase, but
+    # doesn't know Bob's security answers -- the defense-in-depth gate blocks her.
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user(privateKey="old passphrase")
+    keyManager.generateKeyRecord(user)
+    helpDesk.setupSecurityQuestions(user, {"What is your pet's name?": "Fluffy"})
+
+    with pytest.raises(SecurityVerificationError):
+        helpDesk.knowResetPrivateKey(user, "old passphrase", "eve's new passphrase",
+                                      {"What is your pet's name?": "wrong answer"})
+
+    assert user.getPrivateKey() == "old passphrase"  # unchanged on failure
+
+def test_HelpDesk_generateRecoveryCode_without_existing_key_raises_CorruptedEntryError():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user()
+
+    with pytest.raises(CorruptedEntryError):
+        helpDesk.generateRecoveryCode(user)
+
+def test_HelpDesk_recoverResetPrivateKey_without_a_code_ever_generated_raises_CorruptedEntryError():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user()
+    keyManager.generateKeyRecord(user)
+
+    with pytest.raises(CorruptedEntryError):
+        helpDesk.recoverResetPrivateKey(user, "some code nobody ever generated", "new passphrase")
+
+def test_HelpDesk_recoverResetPrivateKey_wrong_code_raises_CorruptedEntryError():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user()
+    keyManager.generateKeyRecord(user)
+    helpDesk.generateRecoveryCode(user)
+
+    with pytest.raises(CorruptedEntryError):
+        helpDesk.recoverResetPrivateKey(user, "definitely the wrong code", "new passphrase")
+
+def test_HelpDesk_recoverResetPrivateKey_invalidates_the_consumed_code_one_time_use():
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user()
+    keyManager.generateKeyRecord(user)
+    _, recoveryCode = helpDesk.generateRecoveryCode(user)
+
+    helpDesk.recoverResetPrivateKey(user, recoveryCode, "new passphrase")
+
+    # The same code cannot be reused a second time.
+    with pytest.raises(CorruptedEntryError):
+        helpDesk.recoverResetPrivateKey(user, recoveryCode, "yet another passphrase")
+
+def test_HelpDesk_wipeAndReprovision_with_no_prior_key_still_succeeds():
+    # Edge case: a user who never had a key yet (e.g. account provisioned but
+    # never actually used) still gets a fresh, working key and recovery code.
+    keyManager = KeyManager()
+    helpDesk = HelpDesk(keyManager)
+    user = make_user(privateKey="forgotten before ever being used")
+
+    keyRecord, recoveryCode = helpDesk.wipeAndReprovision(user, "fresh new passphrase")
+
+    assert user.getPrivateKey() == "fresh new passphrase"
+    assert keyRecord.getKeyVersion() == 1
+    assert isinstance(recoveryCode, str) and len(recoveryCode) > 0

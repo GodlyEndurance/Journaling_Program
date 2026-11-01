@@ -15,19 +15,19 @@ class Item:
         self.timestamp = None  # Timestamp will be set when the item is added to a file.
 
     def get_content(self) -> str:
-        if (config.TEST_MODE): print(f"\nGetting content: {self.content}")
+        print(f"\nGetting content: {self.content}")
         return self.content
 
     def get_position(self) -> int:
-        if (config.TEST_MODE): print(f"\nGetting position: {self.position}")
+        print(f"\nGetting position: {self.position}")
         return self.position
 
     def get_id(self) -> int:
-        if (config.TEST_MODE): print(f"\nGetting id: {self.id}")
+        print(f"\nGetting id: {self.id}")
         return self.id
 
-    def get_timestamp(self) -> float:
-        if (config.TEST_MODE): print(f"\nGetting timestamp: {self.timestamp}")
+    def get_timestamp(self) -> str:
+        print(f"\nGetting timestamp: {self.timestamp}")
         return self.timestamp
 
     def set_content(self, content: str):
@@ -45,7 +45,7 @@ class Item:
         self.id = id
         if (config.TEST_MODE): print(f"Id set to {self.id}")
 
-    def set_timestamp(self, timestamp: float):
+    def set_timestamp(self, timestamp: str):
         if (config.TEST_MODE): print(f"\nSetting timestamp from {self.timestamp} to {timestamp}")
         self.timestamp = timestamp
         if (config.TEST_MODE): print(f"Timestamp set to {self.timestamp}")

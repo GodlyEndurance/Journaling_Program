@@ -20,34 +20,47 @@ class User():
     def __init__(self, username: str, email: str):
         self.username = username
         self.email = email
-        self.privateKeyPhrase = ""      # Asymmetric key (with the corresponding public key (dataKey))
+
+        # Should not be stored inside the DB
+        self.rawSymmetricKey = ""      # Symmetric key (to be transformed with a salt to get dataKey, an AES key for encryption/decryption)
+
         self.password = ""
         self.userID = ""  # Unique identifier for the user
         # question -> {"salt": bytes, "answerHash": bytes}. Empty until the
         # user opts in via EncryptionManager.setupSecurityQuestions.
         self.securityQuestions: dict = {}
+        self.encryptChoice = True
 
     # Secrets (passphrase/password) are never printed, even in TEST_MODE.
-    def setPrivateKeyPhrase(self, phrase: str):
-        if (config.TEST_MODE): print(f"\nSetting private key phrase: [redacted, {len(phrase)} chars]")
-        self.privateKeyPhrase = phrase
-        if (config.TEST_MODE): print(f"Private key phrase set: [redacted, {len(self.privateKeyPhrase)} chars]")
+    def setPrivateKey(self, phrase: str):
+        if (config.TEST_MODE): print(f"\nSetting private key: [redacted, {len(phrase)} chars]")
+        self.rawSymmetricKey = phrase
+        if (config.TEST_MODE): print(f"Private key set: [redacted, {len(self.rawSymmetricKey)} chars]")
 
-    def getPrivateKeyPhrase(self) -> str:
-        if (config.TEST_MODE): print(f"\nGetting private key phrase: [redacted, {len(self.privateKeyPhrase)} chars]")
-        return self.privateKeyPhrase
+    def getPrivateKey(self):
+        print(f"\nGetting private key: [redacted, {len(self.rawSymmetricKey)} chars]")
+        return self.rawSymmetricKey
 
     def getUsername(self) -> str:
-        if (config.TEST_MODE): print(f"\nGetting username: {self.username}")
+        print(f"\nGetting username: {self.username}")
         return self.username
 
     def getUserID(self) -> str:
-        if (config.TEST_MODE): print(f"\nGetting user ID: {self.userID}")
+        print(f"\nGetting user ID: {self.userID}")
         return self.userID
 
     def getEmail(self) -> str:
-        if (config.TEST_MODE): print(f"\nGetting email: {self.email}")
+        print(f"\nGetting email: {self.email}")
         return self.email
+
+    def getEncryptChoice(self) -> bool:
+        print(f"\nGetting encrypt choice: {self.encryptChoice}")
+        return self.encryptChoice
+
+    def setEncryptChoice(self, encryptChoice: bool):
+        if (config.TEST_MODE): print(f"\nSetting encrypt choice: {encryptChoice}")
+        self.encryptChoice = encryptChoice
+        if (config.TEST_MODE): print(f"Encrypt choice set to: {self.encryptChoice}")
 
     def setUsername(self, username: str):
         if (config.TEST_MODE): print(f"\nSetting username: {username}")
@@ -70,7 +83,7 @@ class User():
         if (config.TEST_MODE): print(f"Password set: [redacted, {len(self.password)} chars]")
 
     def getPassword(self) -> str:
-        if (config.TEST_MODE): print(f"\nGetting password: [redacted, {len(self.password)} chars]")
+        print(f"\nGetting password: [redacted, {len(self.password)} chars]")
         return self.password
 
     # Answer hashes are not printed, only question text and hash/salt length.
@@ -80,5 +93,5 @@ class User():
         if (config.TEST_MODE): print(f"Security answer hash set for question: {question!r}")
 
     def getSecurityQuestions(self) -> dict:
-        if (config.TEST_MODE): print(f"\nGetting security questions: {list(self.securityQuestions.keys())}")
+        print(f"\nGetting security questions: {list(self.securityQuestions.keys())}")
         return self.securityQuestions

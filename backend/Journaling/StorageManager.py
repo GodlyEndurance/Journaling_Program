@@ -126,7 +126,12 @@ class StorageManager:
         if (config.TEST_MODE): print(f"====== End StorageManager.Rename ======\n")
 
     # The position of the node is moved to the folder's children list.
-    # RQ: Nothing can be moved from the Continuity and Favorites folder.
+    # RQ: Nothing can be moved from the Continuity and Favorites folder - it can only have a copy made via duplication to another folder
+    # Returns the node that actually ended up in `folder`: either `node`
+    # itself (a genuine move happened) or a new deep copy (the original
+    # stayed in place, per the RQ above) -- None if the move was refused
+    # outright. Callers (e.g. e2e.move) use this to know which object to
+    # persist, and how.
     def Move(self, node: StorageNode, folder: Folder): 
         if (config.TEST_MODE): print(f"\n====== StorageManager.Move ======")
         if (config.TEST_MODE): print(f"Moving node: {node} to folder: {folder}...")
@@ -134,26 +139,27 @@ class StorageManager:
         if node in self.subroot.children:
             if (config.TEST_MODE): print(f"Cannot move node: {node} from Continuity folder")
             if (config.TEST_MODE): print(f"====== End StorageManager.Move ======\n")
-            return
-        
-        # implicitly, there are no folders inside the Favorites folder, only files are allowed.
-        if node in self.subroot1.children:
-            if (config.TEST_MODE): print(f"Cannot move node: {node} from Favorites folder")
-            if (config.TEST_MODE): print(f"====== End StorageManager.Move ======\n")
-            return
-        
-        # Implicitly, there are no folders inside the Y/M/W/D entry folders, only files are allowed.
-        if (node in self.entryRootY.children or node in self.entryRootM.children or node in self.entryRootW.children or node in self.entryRootD.children):
-            if (config.TEST_MODE): print(f"Cannot move node: {node} from Y/M/W/D entry folders")
+            return None
+
+        # Favorites is a SECOND reference to the same file object (see
+        # ToggleFavorite), not its real folder -- and files filed under one
+        # of the Y/M/W/D entry folders must stay there (Continuity's
+        # chronological invariant). Neither can actually leave; duplicate
+        # instead and place the duplicate in `folder`, leaving the
+        # original (and its Favorites membership, if any) untouched.
+        if (node in self.subroot1.children or node in self.entryRootY.children or
+                node in self.entryRootM.children or node in self.entryRootW.children or node in self.entryRootD.children):
+            if (config.TEST_MODE): print(f"Cannot move node: {node} out of Favorites/Y/M/W/D entry folders")
             if (config.TEST_MODE): print(f"Duplicating node into some folder...")
             deepCopy = node.deepCopy()
+            deepCopy = self.remakeDuplicateName(deepCopy, folder)  # avoid a silent name collision in folder
             if (config.TEST_MODE): print(f"Deep copy created: {deepCopy}")
 
             if (config.TEST_MODE): print(f"Adding deep copy: {deepCopy} to folder: {folder}...")
             self.Add(deepCopy, folder)
             if (config.TEST_MODE): print(f"Deep copy added to folder: {folder}")
             if (config.TEST_MODE): print(f"====== End StorageManager.Move ======\n")
-            return
+            return deepCopy
 
         if (config.TEST_MODE): print(f"node: {node}\n, name: {node.getName()}\n, parent: {node.getParent()}")
         if (config.TEST_MODE): print(f"folder: {folder}\n, name: {folder.getName()}\n, children: {folder.children}\n, parent: {folder.getParent()}")
@@ -168,6 +174,7 @@ class StorageManager:
         folder.children.append(node)
         if (config.TEST_MODE): print(f"Node moved: {node} to folder: {folder}")
         if (config.TEST_MODE): print(f"====== End StorageManager.Move ======\n")
+        return node
 
     # RQ: The root, Favorites, and Continuity folder cannot be deleted.
     def Delete(self, node: StorageNode): 
@@ -251,7 +258,7 @@ class StorageManager:
         existing_names = {child.getName() for child in folder.getChildren()}
 
         if original_name not in existing_names:
-            if (config.TEST_MODE): print(f"No duplicate name found for: {original_name} in folder: {folder}")
+            print(f"No duplicate name found for: {original_name} in folder: {folder}")
             return duplicate
 
         if (config.TEST_MODE): print(f"Duplicate name found: {original_name} in folder: {folder}")

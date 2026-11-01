@@ -26,7 +26,7 @@ class KeyRecord():
     def __init__(self, version: int, salt: bytes, encryptKey: bytes):
         self.keyVersion = version
         self.userID = ""
-        self.encryptedKey: bytes = encryptKey
+        self.encryptedKey: bytes = encryptKey   # Encrypted AES symmetric key / Encrypted dataKey
         self.salt: bytes = salt
         self.status = KeyStatus.ACTIVE
         self.createdAt = datetime.now()
@@ -39,44 +39,44 @@ class KeyRecord():
         self.recoveryEncryptedKey: bytes = None
 
     def getKeyVersion(self) -> int:
-        if (config.TEST_MODE): print(f"\nGetting key version: {self.keyVersion}")
+        print(f"\nGetting key version: {self.keyVersion}")
         return self.keyVersion
 
     def getUserID(self) -> str:
-        if (config.TEST_MODE): print(f"\nGetting user ID: {self.userID}")
+        print(f"\nGetting user ID: {self.userID}")
         return self.userID
 
     # Wrapped (encrypted) dataKey bytes are not printed, only their length.
     def getEncryptedKey(self) -> bytes:
-        if (config.TEST_MODE): print(f"\nGetting encrypted key: [{len(self.encryptedKey)} bytes]")
+        print(f"\nGetting encrypted key: [{len(self.encryptedKey)} bytes]")
         return self.encryptedKey
 
     def getSalt(self) -> bytes:
-        if (config.TEST_MODE): print(f"\nGetting salt: [{len(self.salt)} bytes]")
+        print(f"\nGetting salt: [{len(self.salt)} bytes]")
         return self.salt
 
     def getStatus(self) -> 'KeyStatus':
-        if (config.TEST_MODE): print(f"\nGetting status: {self.status}")
+        print(f"\nGetting status: {self.status}")
         return self.status
 
     def getCreatedAt(self) -> 'datetime':
-        if (config.TEST_MODE): print(f"\nGetting created at: {self.createdAt}")
+        print(f"\nGetting created at: {self.createdAt}")
         return self.createdAt
 
     def getRetiredAt(self) -> 'datetime':
-        if (config.TEST_MODE): print(f"\nGetting retired at: {self.retiredAt}")
+        print(f"\nGetting retired at: {self.retiredAt}")
         return self.retiredAt
 
     # Wrapped (encrypted) dataKey bytes are not printed, only their length.
     # Both are None until a recovery code has been generated for this key.
     def getRecoverySalt(self) -> bytes:
         length = len(self.recoverySalt) if self.recoverySalt is not None else 0
-        if (config.TEST_MODE): print(f"\nGetting recovery salt: [{length} bytes]" if self.recoverySalt is not None else "\nGetting recovery salt: None (no recovery code set)")
+        print(f"\nGetting recovery salt: [{length} bytes]" if self.recoverySalt is not None else "\nGetting recovery salt: None (no recovery code set)")
         return self.recoverySalt
 
     def getRecoveryEncryptedKey(self) -> bytes:
         length = len(self.recoveryEncryptedKey) if self.recoveryEncryptedKey is not None else 0
-        if (config.TEST_MODE): print(f"\nGetting recovery encrypted key: [{length} bytes]" if self.recoveryEncryptedKey is not None else "\nGetting recovery encrypted key: None (no recovery code set)")
+        print(f"\nGetting recovery encrypted key: [{length} bytes]" if self.recoveryEncryptedKey is not None else "\nGetting recovery encrypted key: None (no recovery code set)")
         return self.recoveryEncryptedKey
 
     def setKeyVersion(self, keyVersion: int):
