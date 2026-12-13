@@ -11,7 +11,7 @@
 CREATE TYPE key_status AS ENUM ('Current', 'Retired');
 
 CREATE TABLE key_records (
-    user_id                TEXT NOT NULL,
+    username               TEXT NOT NULL,
     key_version             INTEGER NOT NULL,
     encrypted_key           BYTEA NOT NULL,    -- wrapped dataKey (passphrase envelope)
     salt                    BYTEA NOT NULL,    -- salt used to derive the passphrase wrapping key
@@ -20,9 +20,9 @@ CREATE TABLE key_records (
     recovery_encrypted_key  BYTEA,             -- wrapped dataKey (recovery-code envelope); NULL until generated, cleared again after one-time use
     created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
     retired_at              TIMESTAMPTZ,
-    PRIMARY KEY (user_id, key_version)
+    PRIMARY KEY (username, key_version)
 );
 
 -- KeyManager.rotateKey/getKeyRecord look up "the current active key for this
 -- user" frequently -- index to keep that fast as key history grows.
-CREATE INDEX idx_key_records_user_status ON key_records (user_id, status);
+CREATE INDEX idx_key_records_user_status ON key_records (username, status);

@@ -1,0 +1,27 @@
+# Regression testing: runs the full backend test suite on every push and
+# pull request. Any change that breaks a previously-passing test turns the
+# commit/PR red on GitHub (Actions tab, and a check mark next to commits).
+name: Backend tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run test suites
+        run: python -m pytest backend/ -v

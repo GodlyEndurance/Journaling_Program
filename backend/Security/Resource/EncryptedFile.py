@@ -10,7 +10,7 @@ needed for sorting/display without decryption. The plaintext `data`
 field is inherited but intentionally left empty here; the encrypted
 content lives in `cyphertext` instead.
 
-entryID/userID/parentFolderID/creationTime are inherited from File
+entryID/username/parentFolderID/creationTime are inherited from File
 (StorageNode.py) -- every File (encrypted or not) is persisted as soon as
 it's created, not just once encrypted, so those fields live on the base
 class now. This subclass only adds what's genuinely encryption-specific:
@@ -36,6 +36,18 @@ class EncryptedFile(File):
         self.cyphertext: bytes = b''  # Encrypted replacement for the plaintext `data`
         self.keyVersion: int = 0      # Which KeyRecord version wrapped the data key used to encrypt this
 
+    '''
+    Contracted Operations:
+    Section 1: Accessing and modifying encrypted content
+        a. getCyphertext() -> bytes
+        b. setCyphertext(cyphertext: bytes)
+    Section 2: Accessing and modifying key version
+        a. getKeyVersion() -> int
+        b. setKeyVersion(keyVersion: int)
+
+    '''
+
+    # ===================== SECTION 1: Accessing and modifying encrypted content =====================
     # Ciphertext bytes are not printed in full, only their length.
     def getCyphertext(self) -> bytes:
         print(f"\nGetting cyphertext: [{len(self.cyphertext)} bytes]")
@@ -46,6 +58,7 @@ class EncryptedFile(File):
         self.cyphertext = cyphertext
         if (config.TEST_MODE): print(f"Cyphertext set: [{len(self.cyphertext)} bytes]")
 
+    # ===================== SECTION 2: Accessing and modifying key version =====================
     def getKeyVersion(self) -> int:
         print(f"\nGetting key version: {self.keyVersion}")
         return self.keyVersion

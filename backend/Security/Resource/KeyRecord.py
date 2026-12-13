@@ -25,7 +25,7 @@ class KeyStatus(Enum):
 class KeyRecord():
     def __init__(self, version: int, salt: bytes, encryptKey: bytes):
         self.keyVersion = version
-        self.userID = ""
+        self.username = ""
         self.encryptedKey: bytes = encryptKey   # Encrypted AES symmetric key / Encrypted dataKey
         self.salt: bytes = salt
         self.status = KeyStatus.ACTIVE
@@ -42,9 +42,9 @@ class KeyRecord():
         print(f"\nGetting key version: {self.keyVersion}")
         return self.keyVersion
 
-    def getUserID(self) -> str:
-        print(f"\nGetting user ID: {self.userID}")
-        return self.userID
+    def getUsername(self) -> str:
+        print(f"\nGetting username: {self.username}")
+        return self.username
 
     # Wrapped (encrypted) dataKey bytes are not printed, only their length.
     def getEncryptedKey(self) -> bytes:
@@ -84,10 +84,10 @@ class KeyRecord():
         self.keyVersion = keyVersion
         if (config.TEST_MODE): print(f"Key version set to: {self.keyVersion}")
 
-    def setUserID(self, userID: str):
-        if (config.TEST_MODE): print(f"\nSetting user ID: {userID}")
-        self.userID = userID
-        if (config.TEST_MODE): print(f"User ID set to: {self.userID}")
+    def setUsername(self, username: str):
+        if (config.TEST_MODE): print(f"\nSetting username: {username}")
+        self.username = username
+        if (config.TEST_MODE): print(f"Username set to: {self.username}")
 
     def setEncryptedKey(self, encryptedKey: bytes):
         if (config.TEST_MODE): print(f"\nSetting encrypted key: [{len(encryptedKey)} bytes]")

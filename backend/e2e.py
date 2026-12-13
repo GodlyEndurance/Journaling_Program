@@ -79,53 +79,52 @@ def _nextItemID(file) -> int:
 
 
 class e2e():
-    def __init__(self, userID: str, username: str, email: str):
+    def __init__(self, username: str, email: str):
         if (config.TEST_MODE): print(f"\n====== e2e.__init__ ======")
 
         self.aH = ItemActionHistory()
         self.sM = StorageManager()
         self.pM = PageManager(self.aH, self.sM)
 
-        journalDBAdapter = JournalEntryDatabaseAdapter(_pgConnectionString("journal_db"))
+        journalDBAdapter = JournalEntryDatabaseAdapter(_pgConnectionString("indexDB"))
         keyRecordDBAdapter = KeyRecordDatabaseAdapter(_pgConnectionString("keyrecord_db"))
         self.eM = EncryptionManager(journalDBAdapter, keyRecordDBAdapter)
         # Kept directly (not just reachable via self.eM.journalDBAdapter) so
         # list_entries() can query the DB without reaching into eM's internals.
         self.journalDBAdapter = journalDBAdapter
-        self.storageFolderDBAdapter = StorageFolderDatabaseAdapter(_pgConnectionString("journal_db"))
+        self.storageFolderDBAdapter = StorageFolderDatabaseAdapter(_pgConnectionString("indexDB"))
         self.userDBAdapter = UserDatabaseAdapter(_pgConnectionString("user_db"))
 
         self.user = User(username, email)
-        self.user.setUserID(userID)
 
         # user_db round-trip: load this user's persisted preferences (just
         # encryptChoice, for now) if they've been seen before; otherwise
         # this is a brand-new user, so persist a fresh row (encryptChoice
         # defaults to True on both User() and the users table).
-        existingUser = self.userDBAdapter.get(userID)
+        existingUser = self.userDBAdapter.get(username)
         if existingUser is not None:
             self.user.setEncryptChoice(existingUser.getEncryptChoice())
         else:
-            self.userDBAdapter.add(userID, username, email, self.user.getEncryptChoice())
+            self.userDBAdapter.add(username, email, self.user.getEncryptChoice())
 
         # sM starts out as a fresh, empty-of-files skeleton every process --
         # replace/populate it here with whatever this user already has
-        # persisted (storage_folders + journal_entries), so e.g. decrypt
+        # persisted (storage_folders + index_entries), so e.g. decrypt
         # works without needing an `encrypt` earlier in this same process.
-        self._hydrateStorageTree(userID)
+        self._hydrateStorageTree(username)
 
         if (config.TEST_MODE): print(f"====== End e2e.__init__ ======\n")
 
     # PRIVATE - loads (or, on a user's first run, persists) the folder tree
 
-    def _hydrateStorageTree(self, userID: str):
-        existingFolders = self.storageFolderDBAdapter.getAll(userID)
+    def _hydrateStorageTree(self, username: str):
+        existingFolders = self.storageFolderDBAdapter.getAll(username)
         if not existingFolders:
             # First time for this user: persist the fresh skeleton
             # StorageManager just built in-memory (Root/Continuity/
             # Favorites/Series/Volumes/Chapters/Pages), assigning folderIDs
             # top-down so each child's parent_id is already known.
-            self._persistFolderRecursive(self.sM.root, userID)
+            self._persistFolderRecursive(self.sM.root, username)
         else:
             # Reconstruct parent/child links among the loaded folders (each
             # a fresh, unlinked object straight out of the DB).
@@ -137,7 +136,7 @@ class e2e():
 
             root = next((f for f in existingFolders if f.getParentFolderID() is None), None)
             if root is None:
-                raise RuntimeError(f"No root folder found in storage_folders for user {userID!r}")
+                raise RuntimeError(f"No root folder found in storage_folders for user {username!r}")
 
             def childByName(folder, name):
                 return next((c for c in folder.children if isinstance(c, Folder) and c.getName() == name), None)
@@ -170,7 +169,7 @@ class e2e():
                     indexFolders(child)
         indexFolders(self.sM.root)
 
-        for entry in self.journalDBAdapter.getAll(userID):
+        for entry in self.journalDBAdapter.getAll(username):
             parentFolder = byFolderID.get(entry.getParentFolderID(), self.sM.root)
             parentFolder.Add(entry)
             if entry.getFavorite():
@@ -180,7 +179,7 @@ class e2e():
                 # would incorrectly move it out of its real folder).
                 self.sM.subroot1.children.append(entry)
 
-    def _persistFolderRecursive(self, folder: Folder, userID: str, parentPath: str = None):
+    def _persistFolderRecursive(self, folder: Folder, username: str, parentPath: str = None):
         # folder_id is a natural key (the folder's own path, not a surrogate
         # UUID -- see 05-storage-folders-schema.sql) -- compute and set it
         # here, before persisting, since StorageFolderDatabaseAdapter.add()
@@ -188,10 +187,10 @@ class e2e():
         folderPath = f"{parentPath}/{folder.getName()}" if parentPath else folder.getName()
         folder.setFolderID(folderPath)
         folder.setParentFolderID(parentPath)
-        self.storageFolderDBAdapter.add(folder, userID)
+        self.storageFolderDBAdapter.add(folder, username)
         for child in folder.children:
             if isinstance(child, Folder):
-                self._persistFolderRecursive(child, userID, parentPath=folderPath)
+                self._persistFolderRecursive(child, username, parentPath=folderPath)
 
     # PRIVATE - CLI glue helpers (sM/pM have no name-based lookup of their own)
 
@@ -316,11 +315,17 @@ class e2e():
         # interactive prompt so passphrases don't land in shell history.
         return passphrase if passphrase is not None else getpass.getpass(prompt)
 
+    def _promptEmailCode(self, emailCode: str = None) -> str:
+        # Allows scripting via --email-code, but defaults to an interactive
+        # prompt -- run send_email_verification_code first to receive one.
+        return emailCode if emailCode is not None else input("Email verification code: ")
+
     # Encrypt/Decrypt/generateEncryptKey/generateRecoveryCode all read
     # user.getPrivateKey() internally (see EncryptionManager.py/KeyManager.py)
-    # -- unlike knowResetPrivateKey/recoverResetPrivateKey/wipeAndReprovision,
-    # which take the passphrase as an explicit argument instead. Lazily
-    # prompts/sets it once per session, only when one of those is actually used.
+    # -- unlike knowResetPrivateKey, which takes the current passphrase as an
+    # explicit argument instead (recoverResetPrivateKey/Reprovision need no
+    # passphrase at all -- a fresh one is generated and returned to the user).
+    # Lazily prompts/sets it once per session, only when one of those is actually used.
     def _ensurePassphrase(self, passphrase: str = None):
         if passphrase is not None:
             self.user.setPrivateKey(passphrase)
@@ -356,7 +361,7 @@ class e2e():
             parentPath = targetFolder.getFolderID()
             folder.setFolderID(f"{parentPath}/{name}" if parentPath else name)
             folder.setParentFolderID(parentPath)
-            self.storageFolderDBAdapter.add(folder, self.user.getUserID())
+            self.storageFolderDBAdapter.add(folder, self.user.getUsername())
         return folder
 
     # Targets EITHER a folder (via folderName -- a plain name or "/" path,
@@ -391,7 +396,7 @@ class e2e():
             self.sM.Rename(node, newName)
             parentPath = node.getParentFolderID()
             node.setEntryID(f"{parentPath}/{newName}" if parentPath else newName)
-            self.journalDBAdapter.rename(self.user.getUserID(), oldEntryID, node)
+            self.journalDBAdapter.rename(self.user.getUsername(), oldEntryID, node)
         else:
             self.sM.Rename(node, newName)  # not yet persisted -- nothing to update in the DB
 
@@ -403,7 +408,7 @@ class e2e():
         parentPath = folder.getParentFolderID()
         newFolderID = f"{parentPath}/{folder.getName()}" if parentPath else folder.getName()
         folder.setFolderID(newFolderID)
-        self.storageFolderDBAdapter.rename(self.user.getUserID(), oldFolderID, folder)
+        self.storageFolderDBAdapter.rename(self.user.getUsername(), oldFolderID, folder)
         for child in folder.children:
             if isinstance(child, Folder) and child.getFolderID() is not None:
                 oldChildFolderID = child.getFolderID()
@@ -413,7 +418,7 @@ class e2e():
                 oldChildEntryID = child.getEntryID()
                 child.setParentFolderID(newFolderID)
                 child.setEntryID(f"{newFolderID}/{child.getName()}")
-                self.journalDBAdapter.rename(self.user.getUserID(), oldChildEntryID, child)
+                self.journalDBAdapter.rename(self.user.getUsername(), oldChildEntryID, child)
 
     def move(self, targetFolderName: str, entryType: str = None, entryNum: int = None, name: str = None,
              favorite: bool = False, path: str = None):
@@ -429,7 +434,7 @@ class e2e():
                 newParentPath = targetFolder.getFolderID()
                 node.setParentFolderID(newParentPath)
                 node.setEntryID(f"{newParentPath}/{node.getName()}" if newParentPath else node.getName())
-                self.journalDBAdapter.rename(self.user.getUserID(), oldEntryID, node)
+                self.journalDBAdapter.rename(self.user.getUsername(), oldEntryID, node)
         elif resultNode is not None:
             # Move() instead duplicated `node` and placed the duplicate in
             # targetFolder (source was in Favorites or one of Continuity's
@@ -441,7 +446,7 @@ class e2e():
                 # source's duplicate has no real content to persist here.
                 pass
             else:
-                resultNode.setUserID(self.user.getUserID())
+                resultNode.setUsername(self.user.getUsername())
                 parentPath = targetFolder.getFolderID()
                 resultNode.setEntryID(f"{parentPath}/{resultNode.getName()}" if parentPath else resultNode.getName())
                 resultNode.setParentFolderID(parentPath)
@@ -468,9 +473,9 @@ class e2e():
 
         self.sM.Delete(node)
         if isinstance(node, Folder) and node.getFolderID() is not None:
-            self.storageFolderDBAdapter.delete(self.user.getUserID(), node.getFolderID())
+            self.storageFolderDBAdapter.delete(self.user.getUsername(), node.getFolderID())
         elif isinstance(node, File) and node.getEntryID() is not None:
-            self.journalDBAdapter.delete(self.user.getUserID(), node.getEntryID())
+            self.journalDBAdapter.delete(self.user.getUsername(), node.getEntryID())
 
     def toggle_favorite(self, entryType: str = None, entryNum: int = None, name: str = None,
                          favorite: bool = False, path: str = None):
@@ -530,7 +535,7 @@ class e2e():
             # deepCopy(), so persist the duplicate too, under its own
             # distinct entryID (remakeDuplicateName may have renamed it to
             # avoid a collision in targetFolder).
-            duplicate.setUserID(self.user.getUserID())
+            duplicate.setUsername(self.user.getUsername())
             parentPath = targetFolder.getFolderID()
             duplicate.setEntryID(f"{parentPath}/{duplicate.getName()}" if parentPath else duplicate.getName())
             duplicate.setParentFolderID(parentPath)
@@ -539,12 +544,12 @@ class e2e():
 
     # PRIVATE - persists a non-key change (e.g. favorite status) for
     # whichever DB-backed node type this is (Folder -> storage_folders,
-    # EncryptedFile -> journal_entries); a no-op for plaintext Files/Folders
+    # EncryptedFile -> index_entries); a no-op for plaintext Files/Folders
     # with no DB row yet. NOT used for renames -- those change the node's own
     # ID (see rename()/_renameFolderPathRecursive()), which this doesn't handle.
     def _persistNodeIfPersisted(self, node):
         if isinstance(node, Folder) and node.getFolderID() is not None:
-            self.storageFolderDBAdapter.update(node, self.user.getUserID())
+            self.storageFolderDBAdapter.update(node, self.user.getUsername())
         elif isinstance(node, File) and node.getEntryID() is not None:
             self.journalDBAdapter.update(node)
 
@@ -574,7 +579,7 @@ class e2e():
         # stays None in that case, since it was never actually linked into
         # the tree; only persist a page that was actually created.
         if file.getParent() is not None:
-            file.setUserID(self.user.getUserID())
+            file.setUsername(self.user.getUsername())
             parentPath = folder.getFolderID()
             file.setEntryID(f"{parentPath}/{name}" if parentPath else name)
             file.setParentFolderID(parentPath)
@@ -637,8 +642,8 @@ class e2e():
     # entryType/entryNum are plaintext) -- display_all/display_folder now
     # show the same persisted entries too, via _hydrateStorageTree.
     def list_entries(self):
-        entries = self.journalDBAdapter.getAll(self.user.getUserID())
-        print(f"\n{len(entries)} journal entr{'y' if len(entries) == 1 else 'ies'} in journal_db for user {self.user.getUserID()!r}:")
+        entries = self.journalDBAdapter.getAll(self.user.getUsername())
+        print(f"\n{len(entries)} journal entr{'y' if len(entries) == 1 else 'ies'} in indexDB for user {self.user.getUsername()!r}:")
         for entry in entries:
             print(f"  entryID={entry.getEntryID()}: {entry!r}")
         return entries
@@ -729,29 +734,34 @@ class e2e():
             revertedCount = self._revertAllEncryptedEntriesToPlaintext()
 
         self.user.setEncryptChoice(enabled)
-        self.userDBAdapter.update(self.user.getUserID(), encryptChoice=enabled)
+        self.userDBAdapter.update(self.user.getUsername(), encryptChoice=enabled)
         return revertedCount
 
     def generate_encrypt_key(self, passphrase: str = None):
         self._ensurePassphrase(passphrase)
         return self.eM.generateEncryptKey(self.user)
 
-    def know_reset_private_key(self, oldPassphrase: str = None, newPassphrase: str = None, candidateAnswers: dict = None):
+    def know_reset_private_key(self, oldPassphrase: str = None, emailCode: str = None, candidateAnswers: dict = None):
         oldPassphrase = self._promptPassphrase("Current passphrase: ", oldPassphrase)
-        newPassphrase = self._promptPassphrase("New passphrase: ", newPassphrase)
-        return self.eM.knowResetPrivateKey(self.user, oldPassphrase, newPassphrase, candidateAnswers)
+        emailCode = self._promptEmailCode(emailCode)
+        return self.eM.knowResetPrivateKey(self.user, oldPassphrase, emailCode, candidateAnswers)
 
     def setup_security_questions(self, questionAnswers: dict):
         self.eM.setupSecurityQuestions(self.user, questionAnswers)
 
     def generate_recovery_code(self, passphrase: str = None):
         self._ensurePassphrase(passphrase)
-        return self.eM.generateRecoveryCode(self.user)
+        # eM returns (keyRecord, recoveryCode); the CLI only shows the code.
+        _, recoveryCode = self.eM.generateRecoveryCode(self.user)
+        return recoveryCode
 
-    def recover_reset_private_key(self, recoveryCode: str, newPassphrase: str = None):
-        newPassphrase = self._promptPassphrase("New passphrase: ", newPassphrase)
-        return self.eM.recoverResetPrivateKey(self.user, recoveryCode, newPassphrase)
+    def send_email_verification_code(self):
+        self.eM.sendEmailVerificationCode(self.user)
 
-    def wipe_and_reprovision(self, newPassphrase: str = None):
-        newPassphrase = self._promptPassphrase("New passphrase: ", newPassphrase)
-        return self.eM.wipeAndReprovision(self.user, newPassphrase)
+    def recover_reset_private_key(self, recoveryCode: str, emailCode: str = None):
+        emailCode = self._promptEmailCode(emailCode)
+        return self.eM.recoverResetPrivateKey(self.user, recoveryCode, emailCode)
+
+    def wipe_and_reprovision(self, emailCode: str = None):
+        emailCode = self._promptEmailCode(emailCode)
+        return self.eM.Reprovision(self.user, emailCode)

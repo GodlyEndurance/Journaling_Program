@@ -19,22 +19,22 @@
 -- table (e.g. in pgAdmin) shows e.g. "Root/Continuity/Pages/2026-10-31"
 -- directly, mirroring File._path()/__repr__ (StorageNode.py) exactly.
 -- Computed and assigned by e2e.py/EncryptionManager.Encrypt BEFORE insert --
--- never DB-generated. Unique per user only (PRIMARY KEY includes user_id):
+-- never DB-generated. Unique per user only (PRIMARY KEY includes username):
 -- two different users' entries can share the same entry_id/path, since
--- every query here is already scoped by user_id -- unique user_ids are what
+-- every query here is already scoped by username -- unique usernames are what
 -- keep different users' data apart, not globally unique paths.
 --
 -- parent_folder_id mirrors storage_folders.folder_id (the parent folder's
 -- own path) -- see 05-storage-folders-schema.sql for the FK (added there,
 -- once that table exists) and its ON UPDATE CASCADE behavior.
 
-\c journal_db
+\c "indexDB"
 
 CREATE TYPE entry_type AS ENUM ('D', 'W', 'M', 'Y');
 
-CREATE TABLE journal_entries (
+CREATE TABLE index_entries (
     entry_id         TEXT NOT NULL,          -- natural key: "<parent folder path>/<name>"
-    user_id          TEXT NOT NULL,
+    username         TEXT NOT NULL,
     key_version      INTEGER,                -- which KeyRecord (in keyrecord_db) wrapped the dataKey used to encrypt
                                               -- this -- NULL until encrypt() has actually run on this entry
     name             TEXT NOT NULL,          -- plaintext (date string); needed for tree placement/sorting without decryption
@@ -55,12 +55,15 @@ CREATE TABLE journal_entries (
                                               -- already embedded (marked by id) in cyphertext/plaintext_data
                                               -- above. See KeyManager.encryptFile/decryptFile and
                                               -- File.populateItemContentFromData.
+    media_id         TEXT,                   -- _id of this entry's content in MongoDB (GridFS), for image/video/large
+                                              -- content that lives outside Postgres. When set, cyphertext and
+                                              -- plaintext_data are both NULL. See backend/Security/MediaStore.py.
     parent_folder_id TEXT,                   -- FK added in 05-storage-folders-schema.sql (that table doesn't exist yet here)
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (user_id, entry_id),
-    CHECK (num_nonnulls(cyphertext, plaintext_data) = 1)
+    PRIMARY KEY (username, entry_id),
+    CHECK (num_nonnulls(cyphertext, plaintext_data, media_id) = 1)
 );
 
 -- KeyManager.rotateKey's re-encryption pass fetches "every entry for this
--- user" via getAll(userID) -- index to keep that fast as entries grow.
-CREATE INDEX idx_journal_entries_user ON journal_entries (user_id);
+-- user" via getAll(username) -- index to keep that fast as entries grow.
+CREATE INDEX idx_index_entries_user ON index_entries (username);

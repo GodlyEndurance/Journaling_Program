@@ -26,6 +26,24 @@ services:
       timeout: 5s
       retries: 10
 
+  # Holds the actual image/text/video content (GridFS). Postgres index_entries.media_id
+  # stores the matching Mongo file _id. Connect MongoDB Compass to
+  # mongodb://localhost:27018 (27018 on the host, so it doesn't collide with a locally
+  # installed mongod on 27017).
+  mongo:
+    image: mongo:7
+    container_name: journaling-mongo
+    restart: unless-stopped
+    ports:
+      - "${MONGO_PORT:-27018}:27017"
+    volumes:
+      - journaling_mongo_data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ping:1}).ok' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   pgadmin:
     image: dpage/pgadmin4
     container_name: journaling-pgadmin
@@ -46,5 +64,6 @@ services:
       - journaling_pgadmin_data:/var/lib/pgadmin
 
 volumes:
+  journaling_mongo_data:
   journaling_postgres_data:
   journaling_pgadmin_data:

@@ -6,4 +6,4 @@
 
 CREATE DATABASE user_db;
 CREATE DATABASE keyrecord_db;
-CREATE DATABASE journal_db;
+CREATE DATABASE "indexDB";   -- quoted to keep the capital letters: small index of entries (metadata + media_id)

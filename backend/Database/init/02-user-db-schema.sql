@@ -1,6 +1,8 @@
 -- 02-user-db-schema.sql
 -- Schema for UserDatabaseAdapter (backend/Security/Database.py).
--- Mirrors User.py's persisted fields: username, email, userID, and (hashed)
+-- Mirrors User.py's persisted fields: username (the unique identifier -- there
+-- is no separate user ID; usernames cannot be changed after registration),
+-- email, and (hashed)
 -- security-question answers set up via HelpDesk.setupSecurityQuestions.
 --
 -- IMPORTANT: the user's private key passphrase (User.privateKey) is NEVER
@@ -12,8 +14,7 @@
 \c user_db
 
 CREATE TABLE users (
-    user_id         TEXT PRIMARY KEY,
-    username        TEXT NOT NULL,
+    username        TEXT PRIMARY KEY,               -- unique; the identifier every other table references
     email           TEXT NOT NULL UNIQUE,
     password_hash   TEXT,                           -- hashed login credential; NOT the private key passphrase
     encrypt_choice  BOOLEAN NOT NULL DEFAULT true,   -- whether this user's journal entries get encrypted
@@ -27,9 +28,9 @@ CREATE TABLE users (
 -- salt/answer_hash mirror User.setSecurityAnswerHash(question, salt, answerHash)
 -- exactly -- plaintext answers are never computed or stored past the hashing step.
 CREATE TABLE security_questions (
-    user_id      TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    username     TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
     question     TEXT NOT NULL,
     salt         BYTEA NOT NULL,
     answer_hash  BYTEA NOT NULL,
-    PRIMARY KEY (user_id, question)
+    PRIMARY KEY (username, question)
 );

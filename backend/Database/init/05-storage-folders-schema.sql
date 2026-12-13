@@ -10,10 +10,10 @@
 -- opaque IDs. Computed and assigned by e2e.py BEFORE insert -- never
 -- DB-generated.
 --
--- Unique per user only (PRIMARY KEY includes user_id): two different users
+-- Unique per user only (PRIMARY KEY includes username): two different users
 -- can both have a folder at "Root/Continuity/Pages" without conflict,
--- since every row (and every query) here is scoped by user_id -- unique
--- user_ids are what keep different users' trees apart, not globally
+-- since every row (and every query) here is scoped by username -- unique
+-- usernames are what keep different users' trees apart, not globally
 -- unique names/paths.
 --
 -- parent_folder_id NULL means "this is a root folder" (StorageManager's own
@@ -26,37 +26,37 @@
 --
 -- Deliberately plaintext (no encryption) -- folder names/structure are
 -- organizational metadata, not journal content, same tier as the plaintext
--- columns already on journal_entries (name/entry_type/etc.).
+-- columns already on index_entries (name/entry_type/etc.).
 
-\c journal_db
+\c "indexDB"
 
 CREATE TABLE storage_folders (
     folder_id        TEXT NOT NULL,          -- natural key: "<parent folder path>/<name>", or just "<name>" for roots
-    user_id          TEXT NOT NULL,
+    username         TEXT NOT NULL,
     name             TEXT NOT NULL,
     parent_folder_id TEXT,                   -- NULL = root
     is_locked        BOOLEAN NOT NULL DEFAULT false,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (user_id, folder_id),
-    FOREIGN KEY (user_id, parent_folder_id) REFERENCES storage_folders(user_id, folder_id)
+    PRIMARY KEY (username, folder_id),
+    FOREIGN KEY (username, parent_folder_id) REFERENCES storage_folders(username, folder_id)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
 
 -- StorageManager rebuilds a user's whole tree on startup -- index to keep
 -- "every folder for this user" fast as the tree grows.
-CREATE INDEX idx_storage_folders_user ON storage_folders (user_id);
+CREATE INDEX idx_storage_folders_user ON storage_folders (username);
 CREATE INDEX idx_storage_folders_parent ON storage_folders (parent_folder_id);
 
--- journal_entries.parent_folder_id was added as a bare TEXT column in
+-- index_entries.parent_folder_id was added as a bare TEXT column in
 -- 04-journal-db-schema.sql (loaded before this file, so storage_folders
 -- didn't exist yet to reference) -- attach the real FK constraint now.
 -- ON DELETE CASCADE: deleting a folder deletes the entries filed under it,
 -- mirroring StorageManager.Delete's existing recursive in-memory behavior.
 -- ON UPDATE CASCADE: renaming a folder automatically repoints every entry
 -- filed directly under it (same reasoning as the self-referencing FK above).
-ALTER TABLE journal_entries
-    ADD CONSTRAINT fk_journal_entries_parent_folder
-    FOREIGN KEY (user_id, parent_folder_id) REFERENCES storage_folders(user_id, folder_id)
+ALTER TABLE index_entries
+    ADD CONSTRAINT fk_index_entries_parent_folder
+    FOREIGN KEY (username, parent_folder_id) REFERENCES storage_folders(username, folder_id)
         ON DELETE CASCADE ON UPDATE CASCADE;
 
-CREATE INDEX idx_journal_entries_parent_folder ON journal_entries (parent_folder_id);
+CREATE INDEX idx_index_entries_parent_folder ON index_entries (parent_folder_id);

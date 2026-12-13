@@ -16,6 +16,11 @@ class EntryType(Enum):
     M = 3  # Volume
     Y = 4  # Series
 
+class TemplateType(Enum):
+    EDUCATION = 1
+    JOURNAL = 2
+    WORK = 3
+
 class StorageNode:
     def __init__(self):
         self.name = ""
@@ -81,6 +86,54 @@ class File(StorageNode):
         self.userID = ""                # Owning user; required for JournalEntryDatabaseAdapter.get/delete lookups
         self.parentFolderID = None     # FK to storage_folders(folder_id); which folder this entry is filed under
         self.creationTime = None       # DB row's created_at, once persisted
+        self.tags: list[str] = []  # List of tags associated with this storage node
+        self.template: TemplateType = None  # Template type for the file (e.g., Education, Journal, Work)
+
+        # For template Education
+        self.file_unique_id: str = ""
+        self.parentFolder_unique_id: str = ""
+
+        
+
+    def getTags(self):
+        return self.tags
+
+    def addTag(self, tag: str):
+        if tag not in self.tags:
+            self.tags.append(tag)
+
+    def removeTag(self, tag: str):
+        if tag in self.tags:
+            self.tags.remove(tag)
+
+
+    def setTemplate(self, template: TemplateType):
+        if (config.TEST_MODE): print(f"\nSetting template: {template}")
+        self.template = template
+        if (config.TEST_MODE): print(f"Template set to: {self.template}")
+
+    def getTemplate(self) -> TemplateType:
+        print(f"\nGetting template: {self.template}")
+        return self.template
+
+    def setFileUniqueID(self, file_unique_id: str):
+        if (config.TEST_MODE): print(f"\nSetting file unique ID: {file_unique_id}")
+        self.file_unique_id = file_unique_id
+        if (config.TEST_MODE): print(f"File unique ID set to: {self.file_unique_id}")
+
+    def getFileUniqueID(self) -> str:
+        print(f"\nGetting file unique ID: {self.file_unique_id}")
+        return self.file_unique_id
+
+    def setParentFolderUniqueID(self, parentFolder_unique_id: str):
+        if (config.TEST_MODE): print(f"\nSetting parent folder unique ID: {parentFolder_unique_id}")
+        self.parentFolder_unique_id = parentFolder_unique_id
+        if (config.TEST_MODE): print(f"Parent folder unique ID set to: {self.parentFolder_unique_id}")
+
+    def getParentFolderUniqueID(self) -> str:
+        print(f"\nGetting parent folder unique ID: {self.parentFolder_unique_id}")
+        return self.parentFolder_unique_id
+        
 
     def getEntryID(self):
         print(f"\nGetting entry ID: {self.entryID}")
@@ -99,6 +152,18 @@ class File(StorageNode):
         if (config.TEST_MODE): print(f"\nSetting user ID: {userID}")
         self.userID = userID
         if (config.TEST_MODE): print(f"User ID set to: {self.userID}")
+
+    # Security-side callers (KeyManager/EncryptionManager/Database adapters)
+    # address the owning user as "username" (matching the journal_db column
+    # and KeyRecord's accessors). It's the same stored value as userID.
+    def getUsername(self) -> str:
+        print(f"\nGetting username: {self.userID}")
+        return self.userID
+
+    def setUsername(self, username: str):
+        if (config.TEST_MODE): print(f"\nSetting username: {username}")
+        self.userID = username
+        if (config.TEST_MODE): print(f"Username set to: {self.userID}")
 
     def getParentFolderID(self):
         print(f"\nGetting parent folder ID: {self.parentFolderID}")
@@ -230,6 +295,7 @@ class File(StorageNode):
         self.ItemList.clear()
         if (config.TEST_MODE): print(f"File {self.name} deleted")
 
+# Folders have no tags by (RQ9, Creation: 1)
 class Folder(StorageNode):
     def __init__(self, isLocked: bool = False):
         super().__init__()

@@ -3,7 +3,7 @@
 # back backend/Security/Database.py's 3 DatabaseAdapter subclasses:
 #   - user_db      -> UserDatabaseAdapter
 #   - keyrecord_db -> KeyRecordDatabaseAdapter
-#   - journal_db   -> JournalEntryDatabaseAdapter
+#   - indexDB      -> JournalEntryDatabaseAdapter
 #
 # Build:
 #   docker build -t journaling-postgres backend/Database
