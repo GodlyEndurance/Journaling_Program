@@ -434,5 +434,3 @@ class EncryptionManager():
         if (config.TEST_MODE): print(f"====== End EncryptionManager.Reprovision ======\n")
         # recoveryCode and newPassphrase must be shown to the user exactly once here and never logged/stored.
         return keyRecord, recoveryCode, newPassphrase
-
-not working
